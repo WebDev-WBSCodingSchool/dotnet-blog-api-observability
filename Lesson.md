@@ -400,15 +400,275 @@ public class PostServiceTests
 
 These tests demonstrate more complex scenarios than the basic CRUD operations in `UserServiceTests`, including business rule validation and edge cases.
 
+### Unit Test Example: AuthService with Complex Dependencies (Mocking Required)
+
+The `AuthService` depends on `UserManager<User>` and `IConfiguration` - complex external dependencies that are difficult to set up in tests. This is the perfect scenario for **mocking** instead of using real implementations.
+
+We know a **Mock** is a fake implementation of an interface or class that you control completely in your tests. Instead of using real dependencies (which might be slow, unreliable, or hard to set up), you create a "fake" version that behaves exactly how you want for your test.
+
+**What is Moq?**
+
+**Moq** (pronounced "mock-you") is the most popular mocking framework for .NET. It allows you to:
+
+1. **Create fake objects** that implement interfaces or inherit from classes
+2. **Define behavior** - specify what methods should return or do when called
+3. **Verify interactions** - confirm that certain methods were called with expected parameters
+
+**Basic Moq Concepts:**
+
+```csharp
+// 1. Create a mock of an interface
+var mockRepository = new Mock<IUserRepository>();
+
+// 2. Setup behavior - define what methods return
+mockRepository.Setup(repo => repo.GetAsync(It.IsAny<Guid>()))
+              .ReturnsAsync(new User { Name = "Test User" });
+
+// 3. Use the mock object
+IUserRepository fakeRepo = mockRepository.Object;
+var user = await fakeRepo.GetAsync(Guid.NewGuid()); // Returns our fake user
+
+// 4. Verify interactions - confirm methods were called
+mockRepository.Verify(repo => repo.GetAsync(It.IsAny<Guid>()), Times.Once);
+```
+
+**Why Mock Instead of Real Objects?**
+
+| Real Dependencies                          | Mock Dependencies                         |
+| ------------------------------------------ | ----------------------------------------- |
+| ❌ Slow (database, network calls)          | ✅ Fast (in-memory)                       |
+| ❌ Unreliable (external services can fail) | ✅ Predictable (you control the behavior) |
+| ❌ Hard to test edge cases                 | ✅ Easy to simulate any scenario          |
+| ❌ Complex setup required                  | ✅ Simple setup in each test              |
+
+**Moq Syntax Guide:**
+
+```csharp
+// Setup method to return a value
+mock.Setup(m => m.GetUser(42)).Returns(new User());
+
+// Setup async method
+mock.Setup(m => m.GetUserAsync(42)).ReturnsAsync(new User());
+
+// Setup method with any parameter
+mock.Setup(m => m.GetUser(It.IsAny<int>())).Returns(new User());
+
+// Setup method to throw an exception
+mock.Setup(m => m.GetUser(99)).Throws(new UserNotFoundException());
+
+// Verify a method was called once
+mock.Verify(m => m.GetUser(42), Times.Once);
+
+// Verify a method was never called
+mock.Verify(m => m.DeleteUser(It.IsAny<int>()), Times.Never);
+
+// Verify method called with specific parameters
+mock.Verify(m => m.CreateUser(It.Is<User>(u => u.Name == "Alice")), Times.Once);
+```
+
+```csharp
+// BlogApi.Tests/Unit/AuthServiceTests.cs
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Configuration;
+using Moq;
+using BlogApi.Services;
+using BlogApi.Models;
+using BlogApi.Dtos.Auth;
+
+namespace BlogApi.Tests.Unit;
+
+public class AuthServiceTests
+{
+    private static Mock<UserManager<User>> CreateMockUserManager()
+    {
+        // UserManager requires a complex constructor, so we mock it with minimal setup
+        var store = new Mock<IUserStore<User>>();
+        return new Mock<UserManager<User>>(
+            store.Object, null, null, null, null, null, null, null, null);
+    }
+
+    private static Mock<IConfiguration> CreateMockConfiguration()
+    {
+        var mockConfig = new Mock<IConfiguration>();
+
+        // Mock JWT configuration values
+        mockConfig.Setup(c => c["Jwt:Key"]).Returns("super-secret-jwt-signing-key-that-is-at-least-256-bits-long-for-hmac-sha256");
+        mockConfig.Setup(c => c["Jwt:Issuer"]).Returns("BlogApi");
+        mockConfig.Setup(c => c["Jwt:Audience"]).Returns("BlogApi-Users");
+        mockConfig.Setup(c => c["Jwt:ExpiryMinutes"]).Returns("60");
+
+        return mockConfig;
+    }
+
+    [Fact]
+    public async Task RegisterAsync_ValidInput_ReturnsSuccess()
+    {
+        // Arrange
+        var mockUserManager = CreateMockUserManager();
+        var mockConfig = CreateMockConfiguration();
+        var authService = new AuthService(mockUserManager.Object, mockConfig.Object);
+
+        var request = new RegisterRequestDto
+        {
+            Name = "Alice Johnson",
+            Email = "alice@example.com",
+            Password = "SecurePassword123!"
+        };
+
+        // Mock successful user creation
+        mockUserManager.Setup(um => um.CreateAsync(It.IsAny<User>(), It.IsAny<string>()))
+            .ReturnsAsync(IdentityResult.Success);
+
+        // Act
+        var result = await authService.RegisterAsync(request);
+
+        // Assert
+        Assert.True(result.Success);
+        Assert.Empty(result.Errors);
+
+        // Verify UserManager was called with correct parameters
+        mockUserManager.Verify(um => um.CreateAsync(
+            It.Is<User>(u => u.Email == "alice@example.com" && u.Name == "Alice Johnson"),
+            "SecurePassword123!"
+        ), Times.Once);
+    }
+
+    [Fact]
+    public async Task LoginAsync_ValidCredentials_ReturnsAuthToken()
+    {
+        // Arrange
+        var mockUserManager = CreateMockUserManager();
+        var mockConfig = CreateMockConfiguration();
+        var authService = new AuthService(mockUserManager.Object, mockConfig.Object);
+
+        var request = new LoginRequestDto
+        {
+            Email = "alice@example.com",
+            Password = "SecurePassword123!"
+        };
+
+        var existingUser = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "alice@example.com",
+            Name = "Alice Johnson",
+            UserName = "alice@example.com"
+        };
+
+        // Mock successful user lookup and password check
+        mockUserManager.Setup(um => um.FindByEmailAsync("alice@example.com"))
+            .ReturnsAsync(existingUser);
+        mockUserManager.Setup(um => um.CheckPasswordAsync(existingUser, "SecurePassword123!"))
+            .ReturnsAsync(true);
+
+        // Act
+        var result = await authService.LoginAsync(request);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.NotNull(result!.Token);
+        Assert.True(result.ExpiresAtUtc > DateTime.UtcNow);
+
+        // Verify the JWT token contains expected claims (basic validation)
+        Assert.True(result.Token.Length > 50); // JWT tokens are typically long
+    }
+
+    [Fact]
+    public async Task LoginAsync_InvalidPassword_ReturnsNull()
+    {
+        // Arrange
+        var mockUserManager = CreateMockUserManager();
+        var mockConfig = CreateMockConfiguration();
+        var authService = new AuthService(mockUserManager.Object, mockConfig.Object);
+
+        var request = new LoginRequestDto
+        {
+            Email = "alice@example.com",
+            Password = "WrongPassword123!"
+        };
+
+        var existingUser = new User { Id = Guid.NewGuid(), Email = "alice@example.com", Name = "Alice Johnson" };
+
+        // Mock user found but password check fails
+        mockUserManager.Setup(um => um.FindByEmailAsync("alice@example.com")).ReturnsAsync(existingUser);
+        mockUserManager.Setup(um => um.CheckPasswordAsync(existingUser, "WrongPassword123!")).ReturnsAsync(false);
+
+        // Act
+        var result = await authService.LoginAsync(request);
+
+        // Assert
+        Assert.Null(result);
+    }
+}
+```
+
+**Key Mocking Patterns for Complex Dependencies:**
+
+- **Complex Constructor Mocking**: `UserManager<User>` requires multiple dependencies, so we create helper methods to set up mocks
+- **Configuration Mocking**: Mock `IConfiguration` to return test values for JWT settings without needing real config files
+- **Behavior Verification**: `mockUserManager.Verify()` ensures methods were called with expected parameters
+- **Setup vs Verify**: `Setup()` defines what mocked methods return, `Verify()` confirms they were called correctly
+- **Return Value Mocking**: Control exactly what `FindByEmailAsync()` and `CheckPasswordAsync()` return for different test scenarios
+
+**Understanding the AuthService Mock Examples:**
+
+Let's break down what's happening in the AuthService tests:
+
+```csharp
+// 1. Create mock UserManager (complex dependency)
+var mockUserManager = CreateMockUserManager();
+
+// 2. Setup successful user creation
+mockUserManager.Setup(um => um.CreateAsync(It.IsAny<User>(), It.IsAny<string>()))
+    .ReturnsAsync(IdentityResult.Success);
+
+// 3. Execute the real AuthService method
+var result = await authService.RegisterAsync(request);
+
+// 4. Verify the mock was called correctly
+mockUserManager.Verify(um => um.CreateAsync(
+    It.Is<User>(u => u.Email == "alice@example.com"),
+    "SecurePassword123!"
+), Times.Once);
+```
+
+**What this accomplishes:**
+
+- **Isolates the test**: We test only `AuthService` logic, not `UserManager` complexity
+- **Controls behavior**: We decide that `CreateAsync` succeeds (returns `IdentityResult.Success`)
+- **Verifies interaction**: We confirm `AuthService` calls `UserManager` with correct parameters
+- **Fast execution**: No real user creation, database calls, or password hashing
+
+**Mock vs Real Object Comparison:**
+
+| Aspect           | Real UserManager                                            | Mock UserManager                             |
+| ---------------- | ----------------------------------------------------------- | -------------------------------------------- |
+| **Setup**        | Requires Entity Framework, database, Identity configuration | `new Mock<UserManager<User>>()`              |
+| **Speed**        | Slow (database operations, password hashing)                | Fast (in-memory)                             |
+| **Reliability**  | Can fail due to database issues                             | Always behaves as programmed                 |
+| **Edge Cases**   | Hard to trigger specific error conditions                   | Easy to simulate any scenario                |
+| **Verification** | Can't verify internal method calls                          | Can verify exact method calls and parameters |
+
+**When to Mock vs EF InMemory:**
+
+- **Mock**: External services (UserManager, IConfiguration, HttpClient, third-party APIs, complex framework classes)
+- **EF InMemory**: Database operations where you want to test actual EF Core behavior (simple CRUD, queries, relationships)
+
+**Key Moq Benefits:**
+
+1. **Speed**: Tests run in milliseconds instead of seconds
+2. **Reliability**: Tests never fail due to external dependencies
+3. **Isolation**: Test only your code, not third-party libraries
+4. **Verification**: Confirm your code calls dependencies correctly
+5. **Edge Cases**: Easily simulate error conditions, timeouts, exceptions
+
 ### Summary
 
 - You set up **xUnit** and created a **Tests** project
 - You wrote **unit tests** that isolate services and compared **mocks** vs **EF InMemory**
-- You wrote **integration tests** that boot the API with `WebApplicationFactory` and hit endpoints via `HttpClient`
 - You adopted simple patterns to keep tests fast, clear, and reliable
 
 **Useful references**
 
 - xUnit docs: [https://xunit.net](https://xunit.net)
-- WebApplicationFactory: [https://learn.microsoft.com/aspnet/core/test/integration-tests](https://learn.microsoft.com/aspnet/core/test/integration-tests)
 - EF Core InMemory: [https://learn.microsoft.com/ef/core/testing/in-memory](https://learn.microsoft.com/ef/core/testing/in-memory)
