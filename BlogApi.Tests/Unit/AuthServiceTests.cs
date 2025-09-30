@@ -14,7 +14,7 @@ public class AuthServiceTests
         // UserManager requires a complex constructor, so we mock it with minimal setup
         var store = new Mock<IUserStore<User>>();
         return new Mock<UserManager<User>>(
-            store.Object, null, null, null, null, null, null, null, null);
+            store.Object, null!, null!, null!, null!, null!, null!, null!, null!);
     }
 
     private static Mock<IConfiguration> CreateMockConfiguration()

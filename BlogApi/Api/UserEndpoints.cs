@@ -13,7 +13,7 @@ public static class UserEndpoints
         group.MapGet("/", async (IUserService userService) =>
         {
             var users = await userService.ListAsync();
-            var userDtos = users.Select(u => new UserResponseDto(u.Id, u.Name, u.Email, u.CreatedAt));
+            var userDtos = users.Select(u => new UserResponseDto(u.Id, u.Name, u.Email!, u.CreatedAt));
             return Results.Ok(userDtos);
         })
         .Produces<IEnumerable<UserResponseDto>>();
@@ -25,7 +25,7 @@ public static class UserEndpoints
             if (user == null)
                 return Results.NotFound();
 
-            var userDto = new UserResponseDto(user.Id, user.Name, user.Email, user.CreatedAt);
+            var userDto = new UserResponseDto(user.Id, user.Name, user.Email!, user.CreatedAt);
             return Results.Ok(userDto);
         })
         .Produces<UserResponseDto>()
@@ -35,7 +35,7 @@ public static class UserEndpoints
         group.MapPost("/", async (CreateUserDto createUserDto, IUserService userService, HttpContext context) =>
         {
             var user = await userService.CreateAsync(createUserDto.Name, createUserDto.Email);
-            var userDto = new UserResponseDto(user.Id, user.Name, user.Email, user.CreatedAt);
+            var userDto = new UserResponseDto(user.Id, user.Name, user.Email!, user.CreatedAt);
 
             var location = $"{context.Request.Scheme}://{context.Request.Host}/users/{user.Id}";
             return Results.Created(location, userDto);
@@ -50,7 +50,7 @@ public static class UserEndpoints
             if (user == null)
                 return Results.NotFound();
 
-            var userDto = new UserResponseDto(user.Id, user.Name, user.Email, user.CreatedAt);
+            var userDto = new UserResponseDto(user.Id, user.Name, user.Email!, user.CreatedAt);
             return Results.Ok(userDto);
         })
         .WithValidation<UpdateUserDto>()
