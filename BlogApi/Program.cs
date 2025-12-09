@@ -9,6 +9,10 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Serilog;
+using Serilog.Events;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Only register SQLite database if not in testing environment
@@ -46,6 +50,28 @@ builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IPostService, PostService>();
 builder.Services.AddOpenApi();
 
+
+builder.Host.UseSerilog((context, configuration) =>
+{
+    configuration
+      .ReadFrom.Configuration(context.Configuration)
+      .WriteTo.Console(outputTemplate:
+          "[{Timestamp:HH:mm:ss} {Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}")
+      .WriteTo.File("logs/blog-api-.txt",
+          rollingInterval: RollingInterval.Day,
+          outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}"
+      )
+      .Enrich.FromLogContext()
+      .Enrich.WithProperty("Application", "BlogApi");
+});
+
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<ApplicationDbContext>()
+    .AddCheck("self", () => HealthCheckResult.Healthy("API is running"))
+    .AddCheck<CustomHealthCheck>("custom-check");
+builder.Services.AddScoped<CustomHealthCheck>();
+builder.Services.AddSingleton<IMetricsService, MetricsService>();
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -57,9 +83,22 @@ if (app.Environment.IsDevelopment())
 app.UseAuthentication();
 app.UseAuthorization();
 
+app.UseSerilogRequestLogging(options =>
+{
+    options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms";
+    options.GetLevel = (httpContext, elapsed, ex) => ex != null ? LogEventLevel.Error : LogEventLevel.Information;
+    options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
+    {
+        diagnosticContext.Set("RequestHost", httpContext.Request.Host.Value ?? "unknown");
+        diagnosticContext.Set("RequestScheme", httpContext.Request.Scheme);
+        diagnosticContext.Set("UserAgent", httpContext.Request.Headers.UserAgent.FirstOrDefault() ?? "unknown");
+    };
+});
+
 app.MapAuthEndpoints();
 app.MapUserEndpoints();
 app.MapPostEndpoints();
+app.MapHealthEndpoints();
 
 app.Run();
 

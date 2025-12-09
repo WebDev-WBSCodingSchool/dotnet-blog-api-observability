@@ -12,11 +12,13 @@ public class AuthService : IAuthService
 {
     private readonly UserManager<User> _userManager;
     private readonly IConfiguration _configuration;
+    private readonly IMetricsService _metrics;
 
-    public AuthService(UserManager<User> userManager, IConfiguration configuration)
+    public AuthService(UserManager<User> userManager, IConfiguration configuration, IMetricsService metrics)
     {
         _userManager = userManager;
         _configuration = configuration;
+        _metrics = metrics;
     }
 
     public async Task<(bool Success, IEnumerable<object> Errors)> RegisterAsync(RegisterRequestDto request)
@@ -30,7 +32,11 @@ public class AuthService : IAuthService
     {
         var user = await _userManager.FindByEmailAsync(request.Email);
         if (user is null || !await _userManager.CheckPasswordAsync(user, request.Password))
+        {
+            _metrics.RecordLoginAttempt(false);
             return null;
+
+        }
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["Jwt:Key"]!));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -48,7 +54,7 @@ public class AuthService : IAuthService
             expires: expires,
             signingCredentials: creds
         );
-
+        _metrics.RecordLoginAttempt(true);
         return new AuthResponseDto
         {
             Token = new JwtSecurityTokenHandler().WriteToken(token),
