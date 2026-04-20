@@ -7,13 +7,10 @@ namespace BlogApi.Services;
 public class PostService : IPostService
 {
     private readonly ApplicationDbContext _db;
-    private readonly IMetricsService _metrics;
 
-
-    public PostService(ApplicationDbContext db, IMetricsService metrics)
+    public PostService(ApplicationDbContext db)
     {
         _db = db;
-        _metrics = metrics;
     }
 
     public async Task<Post?> GetAsync(Guid id)
@@ -49,7 +46,6 @@ public class PostService : IPostService
 
         _db.Posts.Add(post);
         await _db.SaveChangesAsync();
-        _metrics.RecordPostCreated();
         return post;
     }
 

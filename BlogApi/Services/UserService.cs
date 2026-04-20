@@ -7,19 +7,14 @@ namespace BlogApi.Services;
 public class UserService : IUserService
 {
     private readonly ApplicationDbContext _db;
-    private readonly ILogger<UserService> _logger;
-    private readonly IMetricsService _metrics;
 
-    public UserService(ApplicationDbContext db, ILogger<UserService> logger, IMetricsService metrics)
+    public UserService(ApplicationDbContext db)
     {
         _db = db;
-        _logger = logger;
-        _metrics = metrics;
     }
 
     public async Task<User?> GetAsync(Guid id)
     {
-        _logger.LogInformation("Retrieving user with ID: {UserId}", id);
         return await _db.Users.FindAsync(id);
     }
 
@@ -40,7 +35,6 @@ public class UserService : IUserService
 
         _db.Users.Add(user);
         await _db.SaveChangesAsync();
-        _metrics.RecordUserCreated();
         return user;
     }
 
